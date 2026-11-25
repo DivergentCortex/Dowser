@@ -25,7 +25,6 @@ These functions work identically (or with a platform-equivalent path) on all sup
 - `Find-DowserDuplicate`, `Find-DowserFile`, `Find-DowserModified`, `Find-DowserOrphan`, `Find-DowserDependency`, `Find-DowserScript`, `Find-DowserString`, `Find-DowserRecentLog`
 - `Start-DowserTransfer`, `Remove-DowserTransferSource`
 - `Invoke-DowserFastSearch`, `Invoke-DowserNumericSort`, `Measure-DowserDirectory`, `Measure-DowserDiskUsage`
-- `Invoke-DowserCacheRetention` - the /proc process check is Linux only; Windows and macOS read each process's executable path (and on Windows its command line), which is a reduced check
 - `Get-DowserMap`, `Get-DowserTopology`, `Get-DowserInfo`, `Get-DowserReport`, `Compare-DowserReport`, `Compare-DowserDirectory`
 - `ConvertTo-DowserBase64`
 - `Get-DowserOwnership` - returns Owner/Group/UnixMode plus a PlatformNote on non-Windows (the Shell.Application extended metadata is the Windows-only enrichment)
@@ -291,15 +290,6 @@ These functions emit a warning and return `$null` on non-Windows:
 - Related: `Measure-DowserDirectory` (recursive per-folder freshness and size, no ranking or HTML)
 - Source: Original to Dowser (not ported)
 - Aliases: `Measure-DiskUsage` (opt-in via `Enable-DowserAliases`)
-
-### Invoke-DowserCacheRetention
-
-- Purpose: Prunes stale plugin cache versions by rule and reports low free disk space. Preview is the default; `-Remove` deletes behind ShouldProcess. A version is kept when it is the installPath in installed_plugins.json, is held by a running process (/proc scan on Linux), is the version a running seat (a `claude` or `codex` process named in the rule's `SeatProcessNames`) started on or the one before it, is one of the newest `KeepNewest`, is a symlink or under a symlinked folder, has no numeric order, or was written inside `QuietMinutes`. A seat keeps no plugin file open, so its version is worked out from its start time and each folder's birth time; an unreadable start or birth time keeps every version of the plugin. When the manifest or the process scan cannot be read, nothing is removed for that rule.
-- Inputs: `ConfigPath` (default `Config/CacheRetentionRules.psd1`), `RuleName`, `Remove`, `Now`, plus `-WhatIf` and `-Confirm`.
-- Outputs: One PSCustomObject: Mode, Success, ExitCode (0, 112 for a breached threshold, or the highest mapped failure code), CandidateCount, CandidateBytes, RemovedCount, FreedBytes, Folders (per version folder: Decision, Reasons, SizeBytes, Removed), DiskChecks, Errors.
-- Related: `Measure-DowserDirectory` (per-folder freshness and size rows), `Measure-DowserDiskUsage`; `Invoke-DowserScheduledRetention.ps1` (repository root, the scheduled entry point) and `deploy/systemd/` (unit text and operator install steps)
-- Source: Original to Dowser (not ported)
-- Aliases: `Invoke-CacheRetention` (opt-in via `Enable-DowserAliases`)
 
 ### Invoke-DowserFastSearch
 
