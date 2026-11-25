@@ -61,7 +61,6 @@
         'Get-DowserReport'
         'Get-DowserTemplate'
         'Get-DowserTopology'
-        'Invoke-DowserCacheRetention'
         'Invoke-DowserFastSearch'
         'Invoke-DowserNumericSort'
         'Measure-DowserDirectory'
