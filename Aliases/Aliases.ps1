@@ -5,6 +5,7 @@ $DowserAliasMap = [ordered]@{
     'ConvertTo-Base64'      = 'ConvertTo-DowserBase64'
     'ConvertTo-Exe'         = 'ConvertTo-DowserExe'
     'ConvertTo-Ico'         = 'ConvertTo-DowserIco'
+    'Export-JsonAssessment' = 'Export-DowserJsonAssessment'
     'Export-JsonCsv'        = 'Export-DowserJsonCsv'
     'Expand-Exe'            = 'Expand-DowserExe'
     'Find-Dependency'       = 'Find-DowserDependency'
@@ -28,14 +29,15 @@ $DowserAliasMap = [ordered]@{
     'dfast'                 = 'Invoke-DowserFastSearch'
     'Invoke-FastSearch'     = 'Invoke-DowserFastSearch'
     'Invoke-NumericSort'    = 'Invoke-DowserNumericSort'
-    'Invoke-CacheRetention' = 'Invoke-DowserCacheRetention'
     'Measure-Directory'     = 'Measure-DowserDirectory'
     'Measure-DiskUsage'     = 'Measure-DowserDiskUsage'
     'New-HiddenFolder'      = 'New-DowserHiddenFolder'
     'Remove-TransferSource' = 'Remove-DowserTransferSource'
+    'Repair-Json'           = 'Repair-DowserJson'
     'Start-Transfer'        = 'Start-DowserTransfer'
     'Test-Extractable'      = 'Test-DowserExtractable'
     'Test-Integrity'        = 'Test-DowserIntegrity'
+    'Test-JsonFile'         = 'Test-DowserJson'
 }
 
 function Enable-DowserAliases {
