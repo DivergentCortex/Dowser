@@ -90,11 +90,12 @@ function Invoke-DowserMapIndexWorker {
                 TaskId        = $WorkerId
                 Operation     = 'DirectoryList'
                 Target        = $dirPath
+                Key           = (ConvertTo-NativeSeparator $dirPath).ToLowerInvariant()
                 ExceptionType = $_.Exception.GetType().Name
                 Message       = $_.Exception.Message
                 Exception     = $_
             })
-            $Sync.LogQueue.Enqueue(@{ Severity = 'Verbose'; Message = "DirectoryList failed on '$dirPath': $($_.Exception.GetType().Name): $($_.Exception.Message)" })
+            $Sync.LogQueue.Enqueue(@{ Severity = 'Warning'; Message = "Get-DowserMap could not list '$dirPath', keeping it in the tree: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" })
         }
         $Sync.MapIndex_Outstanding.Signal() | Out-Null
     }

@@ -163,6 +163,11 @@ function Invoke-DowserMapIndexScan {
     # fold children into parents, deepest first, so each folder sees finished child answers
     $hasMatch = @{}
     $hasIncluded = @{}
+    # an unreadable folder may hold matches, so it and its parents stay in the tree
+    foreach ($record in @($sync.MapIndex_Errors | Where-Object { $false -and $_.Operation -eq 'DirectoryList' })) {
+        $hasMatch[$record.Key] = $true
+        $hasIncluded[$record.Key] = $true
+    }
     $ordered = @($sync.MapIndex_Dirs.GetEnumerator() | Sort-Object { $_.Value.Depth } -Descending)
     foreach ($pair in $ordered) {
         $match = $pair.Value.DirectMatch
