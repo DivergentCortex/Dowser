@@ -2,6 +2,31 @@
 
 All notable changes to Dowser land here. Format loosely follows Keep a Changelog. Dates ISO-8601.
 
+## [2026.11.25.320] - CI can fail now and runs on Windows; helper checks move into Pester
+CI can fail now and runs on Windows; helper checks move into Pester
+
+- .github/workflows/pester.yml runs Invoke-Pester with Run.Exit, so a failing test fails the build. Before this the step always exited 0. It now runs on windows-latest under both Windows PowerShell 5.1 and PowerShell 7, and on ubuntu-latest under PowerShell 7, with fail-fast off so every leg reports. Pester is pinned to 5.6.1, test results upload as an artifact, and the dead -ExcludeTag Windows filter is gone.
+- Private/Test-DowserHelpers.ps1 is archived. The loader dot-sourced it on every Import-Module Dowser, where it set $ErrorActionPreference to Stop and logged PASSED or FAILED without failing anything. Its checks are now Pester tests in Tests/Format-DowserSize.Tests.ps1, Tests/ConvertTo-DowserBytes.Tests.ps1 and Tests/Get-DowserSortKey.Tests.ps1, with a few more cases each.
+- Tests/Test-DowserLinuxBehavior.Tests.ps1 sets its Windows check in BeforeDiscovery. -Skip is read at discovery, before BeforeAll ran, so the five non-Windows tests never skipped and would fail on Windows. The symlink render test now skips only on Windows, where symlinks need elevation or developer mode, and fails elsewhere when the link cannot be made.
+- New regression tests for the 2026.11.25.318 and .319 fixes: Tests/Find-DowserRecentLog.Tests.ps1 (later roots are still searched), Tests/Find-DowserString.Tests.ps1 (an unreadable file is not a match), and new Describe blocks in Tests/Start-DowserTransfer.Tests.ps1 (a source folder that cannot be listed means no Success) and Tests/Get-DowserMap.Tests.ps1 (an unreadable folder stays in a filtered tree on both the serial and parallel paths). The unreadable cases use chmod 000, so they run on Linux and macOS as a normal user and skip on Windows and as root.
+
+## [2026.11.25.319] - Get-DowserMap keeps folders it cannot read in a filtered tree
+Get-DowserMap keeps folders it cannot read in a filtered tree
+
+With -IncludeFolders, -IncludeExtensions or -IncludePatterns active, a folder that failed to list used to be cached as "no match". It then dropped out of the tree with only a Verbose line, and the parallel index did the same: an unreadable folder was missing from the index, so its parent folded to "no match" too.
+
+- Test-FolderContainsMatchingFiles and Test-FolderContainsIncludedFolder now return true, without caching, when any listing in the walk fails. The failure logs at Warning with the exception type, line and message.
+- Invoke-DowserMapIndexWorker records the folder's cache key on each DirectoryList error and logs the failure at Warning instead of Verbose.
+- Invoke-DowserMapIndexScan marks every unreadable folder as holding a match before the fold, so it and its parents stay in the tree. The renderer then shows the folder with its existing access-denied line.
+
+## [2026.11.25.318] - Fix four command bugs found in the standards audit
+Fix four command bugs found in the standards audit
+
+- Find-DowserRecentLog: a root with no match no longer ends the search. With -Path a,b it used to stop at a and never search b.
+- New-DowserHiddenFolder: on Windows it adds Hidden and System to the folder's existing attributes instead of replacing them all. The attribute write is now inside its own try/catch and logs a failure.
+- Start-DowserTransfer: a source that cannot be resolved, or a folder that fails to list partway through, is counted. The transfer reports Success only when every source was read in full, every file copied and the manifest was written. FailureCount includes source failures. The completion line logs at Success, or at Warning when anything is missing.
+- Find-DowserString: a file the worker could not read is logged as a Warning and kept out of the results. It used to come back as a match row with pattern [READ-ERROR], so it counted toward matches in every output mode.
+
 ## [2026.11.23.317] - Witness ships inside the repo, the _modules link is gone
 ### Witness ships inside the repo, the _modules link is gone
 
