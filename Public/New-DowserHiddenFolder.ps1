@@ -89,8 +89,16 @@ function New-DowserHiddenFolder {
 
                 # IsWindows null on 5.1, so -ne false means windows
                 if ($IsWindows -ne $false) {
-                    $folder.Attributes = [System.IO.FileAttributes]'Hidden,System,Directory'
-                    Write-Log "New-DowserHiddenFolder applied Hidden+System attributes to '$Path'" -Severity Verbose
+                    # add to the existing attributes, never replace them
+                    $hiddenSystem = [System.IO.FileAttributes]::Hidden -bor [System.IO.FileAttributes]::System
+                    try {
+                        $folder.Attributes = $folder.Attributes -bor $hiddenSystem
+                        Write-Log "New-DowserHiddenFolder applied Hidden+System attributes to '$Path'" -Severity Verbose
+                    }
+                    catch {
+                        Write-Log "New-DowserHiddenFolder failed setting attributes on '$Path': $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Error
+                        return
+                    }
 
                     [PSCustomObject]@{
                         Path       = $folder.FullName

@@ -931,3 +931,58 @@ Describe 'Get-DowserMap file filter with dotfiles and links' {
         $out | Where-Object { $_ -match 'linked' } | Should -Not -BeNullOrEmpty
     }
 }
+
+BeforeDiscovery {
+    # chmod 000 denies a normal user on linux and macos, root reads through it
+    $mapCanDenyRead = ($IsWindows -eq $false) -and ((& id -u) -ne '0')
+}
+
+Describe 'Get-DowserMap with a filter and an unreadable folder' -Skip:(-not $mapCanDenyRead) {
+    BeforeAll {
+        $modulePath = Split-Path $PSScriptRoot -Parent
+        Remove-Module Dowser -Force -ErrorAction SilentlyContinue
+        Import-Module (Join-Path $modulePath 'Dowser.psd1') -Force -ErrorAction Stop
+
+        $script:lockRoot = Join-Path $TestDrive 'lockmap'
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:lockRoot 'open') -Force
+        Set-Content -LiteralPath (Join-Path $script:lockRoot 'open/a.txt') -Value 'a'
+        $script:lockedDir = Join-Path $script:lockRoot 'locked'
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:lockedDir 'inner') -Force
+        Set-Content -LiteralPath (Join-Path $script:lockedDir 'inner/b.txt') -Value 'b'
+        # a parent whose only content is unreadable must stay in the tree too
+        $script:nestedLocked = Join-Path $script:lockRoot 'outer/vault'
+        $null = New-Item -ItemType Directory -Path $script:nestedLocked -Force
+        Set-Content -LiteralPath (Join-Path $script:nestedLocked 'c.txt') -Value 'c'
+        & chmod 000 $script:lockedDir
+        & chmod 000 $script:nestedLocked
+    }
+
+    AfterAll {
+        & chmod 755 $script:lockedDir
+        & chmod 755 $script:nestedLocked
+    }
+
+    It 'keeps a parent whose only content is unreadable on the parallel index path' {
+        $out = Get-DowserMap -Path $script:lockRoot -IncludeExtensions '.txt' -Ascii
+        ($out -join "`n") | Should -Match 'outer'
+        ($out -join "`n") | Should -Match 'vault'
+    }
+
+    It 'keeps a parent whose only content is unreadable on the serial path' {
+        $out = Get-DowserMap -Path $script:lockRoot -IncludeExtensions '.txt' -UseRunspaces:$false -Ascii
+        ($out -join "`n") | Should -Match 'outer'
+        ($out -join "`n") | Should -Match 'vault'
+    }
+
+    It 'keeps the unreadable folder in the tree on the serial path' {
+        $out = Get-DowserMap -Path $script:lockRoot -IncludeExtensions '.txt' -UseRunspaces:$false -Ascii
+        ($out -join "`n") | Should -Match 'locked'
+        ($out -join "`n") | Should -Match 'a\.txt'
+    }
+
+    It 'keeps the unreadable folder in the tree on the parallel index path' {
+        $out = Get-DowserMap -Path $script:lockRoot -IncludeExtensions '.txt' -Ascii
+        ($out -join "`n") | Should -Match 'locked'
+        ($out -join "`n") | Should -Match 'a\.txt'
+    }
+}

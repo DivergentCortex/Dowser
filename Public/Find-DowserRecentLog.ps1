@@ -97,7 +97,7 @@ function Find-DowserRecentLog {
 
                 if ($found.Count -eq 0) {
                     Write-Log "No copies of '$FileName' found under '$rootPath'" -Severity Warning
-                    return
+                    continue
                 }
 
                 if ($All) {

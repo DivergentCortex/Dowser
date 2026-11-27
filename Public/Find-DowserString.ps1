@@ -524,16 +524,24 @@ function Find-DowserString {
             -ProgressStatus 'Phase 3/4: Searching files' `
             -UseProgressQueue
 
+        # read-error rows report a skipped file, they are not matches
+        $readErrorCount = 0
         if ($searchResults) {
             foreach ($r in $searchResults) {
-                if ($null -ne $r) {
-                    [void]$allResults.Add($r) 
+                if ($null -eq $r) {
+                    continue
                 }
+                if ($r.Pattern -eq '[READ-ERROR]') {
+                    $readErrorCount++
+                    Write-Log "Find-DowserString could not read '$($r.FilePath)', file not searched: $($r.Error)" -Severity Warning
+                    continue
+                }
+                [void]$allResults.Add($r)
             }
         }
 
         $phase3Duration = (Get-Date) - $phase3Start
-        Write-Log ("Find-DowserString Phase 3/4: Done. {0:N0} match rows from {1:N0} files in {2:N1}s" -f $allResults.Count, $allFiles.Count, $phase3Duration.TotalSeconds)
+        Write-Log ("Find-DowserString Phase 3/4: Done. {0:N0} match rows from {1:N0} files in {2:N1}s, {3:N0} unreadable" -f $allResults.Count, $allFiles.Count, $phase3Duration.TotalSeconds, $readErrorCount)
     }
 
     end {

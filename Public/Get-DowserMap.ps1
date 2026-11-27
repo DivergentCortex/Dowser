@@ -1484,6 +1484,8 @@ function Get-DowserMap {
             return $MatchCache[$cacheKey] 
         }
 
+        # an unreadable subfolder may hold matches, so it keeps the folder in the tree
+        $scanFailed = $false
         $stack = New-Object 'System.Collections.Generic.Stack[PSObject]'
         $stack.Push([PSCustomObject]@{ Path = $normalizedPath; Depth = 0 })
         while ($stack.Count -gt 0) {
@@ -1516,8 +1518,12 @@ function Get-DowserMap {
                 }
             }
             catch {
-                Write-Log "Match-cache scan failed for '$($current.Path)': $_" -Severity Verbose 
+                $scanFailed = $true
+                Write-Log "Get-DowserMap could not list '$($current.Path)' while checking for matching files, keeping '$normalizedPath' in the tree: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
             }
+        }
+        if ($scanFailed) {
+            return $true
         }
         $MatchCache[$cacheKey] = $false
         return $false
@@ -1534,6 +1540,7 @@ function Get-DowserMap {
             return $IncludeFolderCache[$cacheKey] 
         }
 
+        $scanFailed = $false
         $stack = New-Object 'System.Collections.Generic.Stack[PSObject]'
         $stack.Push([PSCustomObject]@{ Path = $normalizedPath; Depth = 0 })
         while ($stack.Count -gt 0) {
@@ -1569,8 +1576,12 @@ function Get-DowserMap {
                 }
             }
             catch {
-                Write-Log "Include-folder scan failed for '$($current.Path)': $_" -Severity Verbose 
+                $scanFailed = $true
+                Write-Log "Get-DowserMap could not list '$($current.Path)' while checking for included folders, keeping '$normalizedPath' in the tree: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
             }
+        }
+        if ($scanFailed) {
+            return $true
         }
         $IncludeFolderCache[$cacheKey] = $false
         return $false

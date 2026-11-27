@@ -132,12 +132,15 @@ function Start-DowserTransfer {
         }
 
         $transferItems = [System.Collections.Generic.List[object]]::new()
+        # a source that cannot be read in full makes the whole transfer incomplete
+        $sourceFailureCount = 0
         foreach ($rawSource in $sourceInputs) {
             try {
                 $sourceItem = Get-Item -LiteralPath $rawSource -ErrorAction Stop
             }
             catch {
                 Write-Log "Start-DowserTransfer could not resolve source '$rawSource': $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
+                $sourceFailureCount++
                 continue
             }
 
@@ -176,7 +179,8 @@ function Start-DowserTransfer {
                 }
             }
             catch {
-                Write-Log "Start-DowserTransfer could not enumerate '$($sourceItem.FullName)': $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
+                Write-Log "Start-DowserTransfer could not enumerate '$($sourceItem.FullName)', the rest of that source is not transferred: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
+                $sourceFailureCount++
                 continue
             }
         }
@@ -286,16 +290,26 @@ function Start-DowserTransfer {
             $resolvedManifestPath = $null
         }
 
-        Write-Log "Start-DowserTransfer completed: $successCount / $($results.Count) file(s) verified, $bytesCopied / $totalBytes bytes copied, $failureCount failure(s)" -Severity Info
+        $transferComplete = ($failureCount -eq 0 -and
+            $sourceFailureCount -eq 0 -and
+            $results.Count -eq $transferItems.Count -and
+            $null -ne $resolvedManifestPath)
+        $summary = "Start-DowserTransfer completed: $successCount / $($results.Count) file(s) verified, $bytesCopied / $totalBytes bytes copied, $failureCount copy failure(s), $sourceFailureCount source failure(s)"
+        if ($transferComplete) {
+            Write-Log $summary -Severity Success
+        }
+        else {
+            Write-Log $summary -Severity Warning
+        }
         Write-Log "Ending Start-DowserTransfer"
 
         [pscustomobject]@{
-            Success      = ($failureCount -eq 0 -and $results.Count -eq $transferItems.Count)
+            Success      = $transferComplete
             DryRun       = $false
             FileCount    = $results.Count
             TotalBytes   = $totalBytes
             BytesCopied  = $bytesCopied
-            FailureCount = $failureCount
+            FailureCount = $failureCount + $sourceFailureCount
             ManifestPath = $resolvedManifestPath
             Destination  = $resolvedDestination
         }

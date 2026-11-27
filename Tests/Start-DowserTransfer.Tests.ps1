@@ -238,3 +238,37 @@ Describe 'Start-DowserTransfer' {
         Test-Path -LiteralPath (Join-Path $destDir 'SymlinkSource/the-link') | Should -BeFalse
     }
 }
+
+BeforeDiscovery {
+    # chmod 000 denies a normal user on linux and macos, root reads through it
+    $transferCanDenyRead = ($IsWindows -eq $false) -and ((& id -u) -ne '0')
+}
+
+Describe 'Start-DowserTransfer with a source folder it cannot list' -Skip:(-not $transferCanDenyRead) {
+    BeforeAll {
+        $modulePath = Split-Path $PSScriptRoot -Parent
+        Remove-Module Dowser -Force -ErrorAction SilentlyContinue
+        Import-Module (Join-Path $modulePath 'Dowser.psd1') -Force -ErrorAction Stop
+
+        $script:partialSource = Join-Path $TestDrive 'PartialSource'
+        $null = New-Item -ItemType Directory -Path $script:partialSource -Force
+        Set-Content -LiteralPath (Join-Path $script:partialSource 'readable.txt') -Value 'copied'
+        $script:lockedSub = Join-Path $script:partialSource 'locked'
+        $null = New-Item -ItemType Directory -Path $script:lockedSub -Force
+        Set-Content -LiteralPath (Join-Path $script:lockedSub 'hidden.txt') -Value 'never listed'
+        & chmod 000 $script:lockedSub
+        $script:partialResult = Start-DowserTransfer -Source $script:partialSource -Destination (Join-Path $TestDrive 'PartialDest')
+    }
+
+    AfterAll {
+        & chmod 755 $script:lockedSub
+    }
+
+    It 'does not report success when part of the source was never read' {
+        $script:partialResult.Success | Should -BeFalse
+    }
+
+    It 'counts the unlisted folder as a failure' {
+        $script:partialResult.FailureCount | Should -BeGreaterThan 0
+    }
+}
