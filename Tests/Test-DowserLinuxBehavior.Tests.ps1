@@ -2,6 +2,12 @@
 
 # non-windows pwsh behavior: path separators, output silence, and no silent false success
 
+BeforeDiscovery {
+    # -Skip is read at discovery, before any BeforeAll runs
+    # $IsWindows is $false on non-windows pwsh but $null on 5.1, hence -ne $false
+    $onWindows = ($IsWindows -ne $false)
+}
+
 Describe 'Dowser Linux behavior fixes' {
     BeforeAll {
         $modulePath = Split-Path $PSScriptRoot -Parent
@@ -11,8 +17,6 @@ Describe 'Dowser Linux behavior fixes' {
         $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) "DowserLinux_$([System.IO.Path]::GetRandomFileName())"
         $null = New-Item -ItemType Directory -Path $tmpRoot -Force
         $script:tmpRoot = $tmpRoot
-        # $IsWindows is $false on non-windows pwsh but $null on 5.1, hence -ne $false
-        $script:onWindows = ($IsWindows -ne $false)
     }
 
     AfterAll {
@@ -33,14 +37,14 @@ Describe 'Dowser Linux behavior fixes' {
             $script:ownResult.Count | Should -BeGreaterThan 0
         }
 
-        It 'Populates Unix Owner/Group/UnixMode on non-Windows' -Skip:$script:onWindows {
+        It 'Populates Unix Owner/Group/UnixMode on non-Windows' -Skip:$onWindows {
             $entry = $script:ownResult | Select-Object -First 1
             $entry.Owner    | Should -Not -BeNullOrEmpty
             $entry.Group    | Should -Not -BeNullOrEmpty
             $entry.UnixMode | Should -Not -BeNullOrEmpty
         }
 
-        It 'Carries a PlatformNote on non-Windows' -Skip:$script:onWindows {
+        It 'Carries a PlatformNote on non-Windows' -Skip:$onWindows {
             $entry = $script:ownResult | Select-Object -First 1
             $entry.PlatformNote | Should -Match 'Windows-only'
         }
@@ -101,7 +105,7 @@ Describe 'Dowser Linux behavior fixes' {
             [Convert]::FromBase64String($out).Length | Should -Be 32
         }
 
-        It 'With -OutputFile and a failing clipboard, writes the file and emits NOTHING to the pipeline' -Skip:$script:onWindows {
+        It 'With -OutputFile and a failing clipboard, writes the file and emits NOTHING to the pipeline' -Skip:$onWindows {
             # headless linux has no display, so Set-Clipboard fails at runtime. the file is
             # the destination, so that failure must not dump the blob onto the pipeline
             $outFile = Join-Path $script:tmpRoot 'b64out.txt'
@@ -113,7 +117,7 @@ Describe 'Dowser Linux behavior fixes' {
     }
 
     Context 'New-DowserHiddenFolder' {
-        It 'Dot-prefixes the folder for true hiding on non-Windows' -Skip:$script:onWindows {
+        It 'Dot-prefixes the folder for true hiding on non-Windows' -Skip:$onWindows {
             $target = Join-Path $script:tmpRoot 'secretwork'
             $result = New-DowserHiddenFolder -Path $target
             $result | Should -Not -BeNullOrEmpty
@@ -123,7 +127,7 @@ Describe 'Dowser Linux behavior fixes' {
             $result.PlatformNote | Should -Match 'Windows-only'
         }
 
-        It 'Leaves an already-dotted folder unchanged on non-Windows' -Skip:$script:onWindows {
+        It 'Leaves an already-dotted folder unchanged on non-Windows' -Skip:$onWindows {
             $target = Join-Path $script:tmpRoot '.alreadyhidden'
             $result = New-DowserHiddenFolder -Path $target
             (Split-Path -Path $result.Path -Leaf) | Should -Be '.alreadyhidden'
@@ -147,10 +151,13 @@ Describe 'Dowser Linux behavior fixes' {
         }
 
         It 'Renders symlinks as a two-line name/target pair' {
-            # no symlinks allowed here means nothing to render, so skip instead of failing
+            # windows needs elevation or developer mode for symlinks, everywhere else they always work
             if (-not $script:linkMade) {
-                Set-ItResult -Skipped -Because 'symlink creation is not permitted in this environment'
-                return
+                if ($IsWindows -ne $false) {
+                    Set-ItResult -Skipped -Because 'symlink creation needs elevation or developer mode on Windows'
+                    return
+                }
+                $script:linkMade | Should -BeTrue -Because 'any user can create a symlink on this platform'
             }
             $lines = Get-DowserMap -Path $script:mapRoot
             $joined = $lines -join "`n"
