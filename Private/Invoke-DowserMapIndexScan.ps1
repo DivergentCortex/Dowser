@@ -164,7 +164,7 @@ function Invoke-DowserMapIndexScan {
     $hasMatch = @{}
     $hasIncluded = @{}
     # an unreadable folder may hold matches, so it and its parents stay in the tree
-    foreach ($record in @($sync.MapIndex_Errors | Where-Object { $false -and $_.Operation -eq 'DirectoryList' })) {
+    foreach ($record in @($sync.MapIndex_Errors | Where-Object { $_.Operation -eq 'DirectoryList' })) {
         $hasMatch[$record.Key] = $true
         $hasIncluded[$record.Key] = $true
     }
@@ -173,16 +173,11 @@ function Invoke-DowserMapIndexScan {
         $match = $pair.Value.DirectMatch
         $included = $false
         foreach ($child in $pair.Value.Children) {
-            $childIncluded = [bool]$hasIncluded[$child.Key]
-            if (-not $child.ByPath -and ($child.Matches -or (-not $child.ByRule -and $childIncluded))) {
+            if ($child.Matches -or $hasIncluded[$child.Key]) {
                 $included = $true
             }
-            if (-not $match) {
-                $includeFolder = -not $Options.IncludeFoldersActive -or $child.Matches -or $child.Ancestor -or $childIncluded
-                $excluded = if ($Options.IncludeFoldersActive -and $includeFolder) { $false } else { $child.ByRule }
-                if (-not $excluded -and $hasMatch[$child.Key]) {
-                    $match = $true
-                }
+            if ($hasMatch[$child.Key]) {
+                $match = $true
             }
         }
         $hasMatch[$pair.Key] = [bool]$match

@@ -850,6 +850,44 @@ Describe 'Get-DowserMap -IncludeFolders scoping, -MaxDepth, and parameter bindin
         }
     }
 
+    Context 'Folder exclusions prune routes to matches' {
+        BeforeAll {
+            $script:filterRoot = Join-Path $TestDrive 'FolderFilters'
+            foreach ($relative in @('config/data', 'src/data', 'deps/node_modules/echarts/lib/data',
+                    'deps/node_modules/@tanstack/query-data', 'logs/target')) {
+                $null = New-Item -ItemType Directory -Path (Join-Path $script:filterRoot $relative) -Force
+            }
+        }
+
+        It 'Prunes built-in and explicit exclusions in both scanners and render modes' {
+            foreach ($trunk in @($true, $false)) {
+                foreach ($parallel in @($true, $false)) {
+                    $options = @{ Path = $script:filterRoot; Ascii = $true; ShowFullPathTree = $trunk; UseRunspaces = $parallel }
+                    $out = Get-DowserMap @options -IncludeFolders config, data
+                    @($out | Where-Object { $_ -match ' data[\\/]$' }).Count | Should -Be 2
+                    $out | Where-Object { $_ -match 'node_modules|echarts|deps' } | Should -BeNullOrEmpty
+
+                    $out = Get-DowserMap @options -IncludeFolders config, data, src -ExcludeFolders 's?c' -Search
+                    @($out | Where-Object { $_ -match ' data[\\/]$' }).Count | Should -Be 1
+                    $out | Where-Object { $_ -match 'src|node_modules|echarts|tanstack|deps' } | Should -BeNullOrEmpty
+                }
+            }
+        }
+
+        It 'Keeps explicit include paths and the opt-out for built-in exclusions' {
+            foreach ($parallel in @($true, $false)) {
+                $out = Get-DowserMap $script:filterRoot -IncludeFolders 'logs/target' -UseRunspaces:$parallel -Ascii
+                $out | Where-Object { $_ -match ' target[\\/]$' } | Should -Not -BeNullOrEmpty
+
+                $out = Get-DowserMap $script:filterRoot -IncludeFolders 'logs/target' -ExcludeFolders logs -UseRunspaces:$parallel -Ascii
+                $out | Where-Object { $_ -match ' logs[\\/]| target[\\/]' } | Should -BeNullOrEmpty
+
+                $out = Get-DowserMap $script:filterRoot -IncludeFolders data -NoDefaultExcludes -UseRunspaces:$parallel -Ascii
+                $out | Where-Object { $_ -match ' node_modules[\\/]$' } | Should -Not -BeNullOrEmpty
+            }
+        }
+    }
+
     Context '-Ascii glyphs' {
         It 'Uses a single backslash for the last-child connector' {
             $out = Get-DowserMap -Path $script:incRoot -FoldersOnly -MaxDepth 0 -Ascii

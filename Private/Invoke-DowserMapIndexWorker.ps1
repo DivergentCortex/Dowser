@@ -7,7 +7,7 @@ function Invoke-DowserMapIndexWorker {
     .DESCRIPTION
         Pulls directories from MapIndex_Pending, records each one's child folders and
         whether it directly holds a file that passes the active file filter, and queues
-        every child folder for listing. Runs inside the Invoke-DowserMapIndexScan pool,
+        each folder allowed by the exclusion rules. Runs inside the Invoke-DowserMapIndexScan pool,
         where the Get-DowserMap filter helpers and their variables are preloaded.
     .PARAMETER Sync
         The module SyncHash carrying the MapIndex_ keys.
@@ -56,15 +56,12 @@ function Invoke-DowserMapIndexWorker {
                     }
                 }
                 if ($isDir) {
-                    if (($item.Attributes -band $reparse) -and -not $opts.FollowReparse) {
+                    if ((($item.Attributes -band $reparse) -and -not $opts.FollowReparse) -or (Test-ExcludeFolder $item)) {
                         continue
                     }
                     $children.Add([pscustomobject]@{
                         Key      = (ConvertTo-NativeSeparator $item.FullName).ToLowerInvariant()
-                        ByPath   = [bool](Test-ExcludeByPath $item)
-                        ByRule   = [bool](Test-FolderExcludedByRule $item)
                         Matches  = $opts.IncludeFoldersActive -and [bool](Test-FolderMatchesInclude $item)
-                        Ancestor = $opts.IncludeFoldersActive -and [bool](Test-FolderIsIncludePathAncestor $item)
                     })
                     if ($entry.Depth -lt $opts.DepthLimit) {
                         $Sync.MapIndex_Outstanding.AddCount()

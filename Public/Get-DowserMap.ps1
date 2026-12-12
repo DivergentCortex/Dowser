@@ -41,7 +41,8 @@ function Get-DowserMap {
     .PARAMETER ExcludeExtensions
         Extension filters to exclude, added on top of the default exclude set.
     .PARAMETER ExcludeFolders
-        Folder names or wildcards to exclude, added on top of the default exclude set.
+        Folder names or wildcards to exclude along with their descendants. Takes precedence
+        over -IncludeFolders and adds to the built-in exclusions.
     .PARAMETER ExcludeFiles
         File names or wildcards to exclude, added on top of the default exclude set.
     .PARAMETER IncludeFolders
@@ -49,6 +50,8 @@ function Get-DowserMap {
         the tree to. Without a file filter, renders only matching folders and the routes to
         them. Files and unrelated descendants stay hidden. With -IncludeFilePatterns or
         -IncludeExtensions, searches the matched folders' subtrees for matching files.
+        A direct match or the route to an included path can override a built-in folder
+        exclusion. Use -NoDefaultExcludes to search all built-in excluded folders by name.
         A name entry also matches the same name with a leading dot ('research' finds '.research'),
         and a matched hidden folder is listed without -IncludeHidden.
     .PARAMETER Search
@@ -956,7 +959,7 @@ function Get-DowserMap {
                             $walkStack.Push([PSCustomObject]@{ Path = $di.FullName; InScope = $true })
                         }
                     }
-                    elseif (Test-IncludeFolder $di) {
+                    elseif (-not (Test-ExcludeFolder $di) -and (Test-IncludeFolder $di)) {
                         $walkStack.Push([PSCustomObject]@{ Path = $di.FullName; InScope = [bool](Test-FolderMatchesInclude $di) })
                     }
                 }
@@ -1041,22 +1044,6 @@ function Get-DowserMap {
         '.nyc_output', 'logs', 'log', 'tmp', 'temp', '.tmp', '.temp',
         'site-packages', 'dist-info', '.dist-info', '.claude'
     )
-    $allExcludes = @()
-    if (-not $NoDefaultExcludes) {
-        $allExcludes += $defaultExcludes 
-    }
-    if ($ExcludeFolders) {
-        $allExcludes += @($ExcludeFolders) 
-    }
-    $allExcludes = $allExcludes | Select-Object -Unique
-
-    $excludeExact = @()
-    $excludeWild = @()
-    if ($allExcludes) {
-        $excludeExact = @($allExcludes | Where-Object { $_ -notmatch '[\*\?\[\]]' })
-        $excludeWild = @($allExcludes | Where-Object { $_ -match '[\*\?\[\]]' })
-    }
-
     # file-level excludes
     $defaultExcludeFiles = @( 'settings.local.json', '.env', 'sccm.code-workspace', '*.code-workspace' )
     $allExcludeFiles = @()
@@ -1394,38 +1381,26 @@ function Get-DowserMap {
     }
     function Test-ExcludeFolder {
         param($item)
-        # explicit folder matches and their routes bypass name exclusions at every depth
-        if ($IncludeFolders -and (@($IncludeFolders).Count -gt 0)) {
-            if (Test-IncludeFolder $item) {
-                return $false 
-            }
+        if (Test-FolderExplicitlyExcluded $item) {
+            return $true
         }
-        return (Test-FolderExcludedByRule $item)
+        if (-not (Test-FolderExcludedByDefault $item)) {
+            return $false
+        }
+        return -not ($IncludeFolders -and ((Test-FolderMatchesInclude $item) -or (Test-FolderIsIncludePathAncestor $item)))
     }
-    # the exclude rules alone (-excludepathpatterns, default and -excludefolders names),
-    # with no -includefolders bypass. used directly by measure-folderscope inside an
-    # included subtree, where the ordinary rules apply.
     function Test-FolderExcludedByRule {
         param($item)
-        if (Test-ExcludeByPath $item) {
-            return $true 
-        }
-        # when -includehidden is active, hidden items bypass the name-based exclude list.
-        # the user explicitly asked to see hidden items; defaultexcludes should not silently discard them.
-        if ($IncludeHidden -and (Test-IsHidden $item)) {
-            return $false 
-        }
-        if ((@($excludeExact).Count -gt 0) -and ($excludeExact -contains $item.Name)) {
-            return $true 
-        }
-        if ((@($excludeWild).Count -gt 0)) {
-            foreach ($pat in $excludeWild) {
-                if ($item.Name -like $pat) {
-                    return $true 
-                } 
-            }
-        }
-        return $false
+        return (Test-FolderExplicitlyExcluded $item) -or (Test-FolderExcludedByDefault $item)
+    }
+    function Test-FolderExplicitlyExcluded {
+        param($item)
+        return (Test-ExcludeByPath $item) -or (Test-MatchAny -value $item.Name -patterns $ExcludeFolders)
+    }
+    function Test-FolderExcludedByDefault {
+        param($item)
+        return -not $NoDefaultExcludes -and (-not $IncludeHidden -or -not (Test-IsHidden $item)) -and
+            (Test-MatchAny -value $item.Name -patterns $defaultExcludes)
     }
     function Test-IncludeFolder {
         param($item)
@@ -1562,15 +1537,11 @@ function Get-DowserMap {
                     if (-not $FollowReparse -and (Test-ReparsePoint $item)) {
                         continue 
                     }
-                    if (Test-ExcludeByPath $item) {
+                    if (Test-ExcludeFolder $item) {
                         continue
                     }
-                    # explicit matches bypass name exclusions during descendant discovery
                     if (Test-FolderMatchesInclude $item) {
                         $IncludeFolderCache[$cacheKey] = $true; return $true 
-                    }
-                    if (Test-FolderExcludedByRule $item) {
-                        continue
                     }
                     $stack.Push([PSCustomObject]@{ Path = $item.FullName; Depth = $current.Depth + 1 })
                 }
@@ -1596,12 +1567,13 @@ function Get-DowserMap {
         $helperDefinitions = @{}
         foreach ($name in 'ConvertTo-NativeSeparator', 'ConvertTo-ForwardSlashPath', 'ConvertTo-RelativePath',
             'ConvertTo-NormalizedExtension', 'Test-MatchAny', 'Test-ExcludeByPath', 'Test-IsHidden',
-            'Test-FolderExcludedByRule', 'Test-FolderMatchesInclude', 'Test-FolderIsIncludePathAncestor', 'Test-IncludeFile') {
+            'Test-ExcludeFolder', 'Test-FolderExplicitlyExcluded', 'Test-FolderExcludedByDefault',
+            'Test-FolderMatchesInclude', 'Test-FolderIsIncludePathAncestor', 'Test-IncludeFile') {
             $helperDefinitions[$name] = (Get-Command -Name $name -CommandType Function).ScriptBlock.ToString()
         }
         $helperVariables = @{}
         foreach ($name in 'sep', 'rootFull', 'excludePaths', 'IncludeFolders', 'includeExactNames', 'includeWildcardNames',
-            'includeExactPaths', 'includeWildcardPaths', 'IncludeHidden', 'excludeExact', 'excludeWild', 'normInclude',
+            'includeExactPaths', 'includeWildcardPaths', 'IncludeHidden', 'ExcludeFolders', 'NoDefaultExcludes', 'defaultExcludes', 'normInclude',
             'normExclude', 'effectiveIncludePatterns', 'excludeExactFiles', 'excludeWildFiles') {
             $helperVariables[$name] = Get-Variable -Name $name -ValueOnly -ErrorAction SilentlyContinue
         }
@@ -2001,16 +1973,18 @@ function Get-DowserMap {
         # folder searches retain the filter at every depth; file searches clear it inside a match
         $includeScopeActive = ($IncludeFolders -and @($IncludeFolders).Count -gt 0)
         foreach ($item in $rawItems) {
+            if ($item.PSIsContainer -and (Test-ExcludeFolder $item)) {
+                $TraversalState.SkippedFolders++
+                if ($CurrentDepth -eq 0) {
+                    $TraversalState.ExcludedTopLevelNames += $item.Name
+                }
+                continue
+            }
             if (-not $FollowReparse -and (Test-ReparsePoint $item)) {
                 # links obey -excludepathpatterns like any other item (huginn review 1454:
                 # a file symlink matching the pattern still rendered in this branch).
-                if (Test-ExcludeByPath $item) {
-                    if ($item.PSIsContainer) {
-                        $TraversalState.SkippedFolders++
-                    }
-                    else {
-                        $TraversalState.SkippedFiles++
-                    }
+                if (-not $item.PSIsContainer -and (Test-ExcludeByPath $item)) {
+                    $TraversalState.SkippedFiles++
                     continue
                 }
                 if ($item.PSIsContainer) {
@@ -2034,16 +2008,8 @@ function Get-DowserMap {
                 }
                 continue
             }
-            if (Test-ExcludeByPath $item) {
-                if ($item.PSIsContainer) {
-                    $TraversalState.SkippedFolders++
-                    if ($CurrentDepth -eq 0) {
-                        $TraversalState.ExcludedTopLevelNames += $item.Name
-                    }
-                }
-                else {
-                    $TraversalState.SkippedFiles++ 
-                }
+            if (-not $item.PSIsContainer -and (Test-ExcludeByPath $item)) {
+                $TraversalState.SkippedFiles++
                 continue
             }
             if ($item.PSIsContainer) {
@@ -2051,13 +2017,6 @@ function Get-DowserMap {
                     if (-not (Test-FolderContainsMatchingFiles $item.FullName)) {
                         $TraversalState.SkippedFolders++; continue 
                     }
-                }
-                if (Test-ExcludeFolder $item) {
-                    $TraversalState.SkippedFolders++
-                    if ($CurrentDepth -eq 0) {
-                        $TraversalState.ExcludedTopLevelNames += $item.Name
-                    }
-                    continue
                 }
                 if (-not (Test-IncludeFolder $item)) {
                     $TraversalState.SkippedFolders++; continue 
@@ -2213,11 +2172,14 @@ function Get-DowserMap {
         if (-not $child.PSIsContainer) {
             continue 
         }
-        if (-not $FollowReparse -and (Test-ReparsePoint $child)) {
-            if (Test-ExcludeByPath $child) {
-                $TraversalState.SkippedFolders++
-                continue
+        if (Test-ExcludeFolder $child) {
+            $TraversalState.SkippedFolders++
+            if ($CurrentDepth -eq 0) {
+                $TraversalState.ExcludedTopLevelNames += $child.Name
             }
+            continue
+        }
+        if (-not $FollowReparse -and (Test-ReparsePoint $child)) {
             if ($fileFilterActive) {
                 $TraversalState.SkippedFolders++
             }
@@ -2226,24 +2188,10 @@ function Get-DowserMap {
             }
             continue
         }
-        if (Test-ExcludeByPath $child) {
-            $TraversalState.SkippedFolders++
-            if ($CurrentDepth -eq 0) {
-                $TraversalState.ExcludedTopLevelNames += $child.Name
-            }
-            continue
-        }
         if (($effectiveIncludePatterns -or $IncludeExtensions)) {
             if (-not (Test-FolderContainsMatchingFiles $child.FullName)) {
                 $TraversalState.SkippedFolders++; continue 
             }
-        }
-        if (Test-ExcludeFolder $child) {
-            $TraversalState.SkippedFolders++
-            if ($CurrentDepth -eq 0) {
-                $TraversalState.ExcludedTopLevelNames += $child.Name
-            }
-            continue
         }
         if (-not (Test-IncludeFolder $child)) {
             $TraversalState.SkippedFolders++; continue 
