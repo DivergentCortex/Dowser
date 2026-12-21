@@ -2,6 +2,18 @@
 
 All notable changes to Dowser land here. Format loosely follows Keep a Changelog. Dates ISO-8601.
 
+## [2026.12.21.321] - Find-DowserFile, Find-DowserString and Start-DowserTransfer run on the shared runspace pool module, vendored in Modules/psrunspaces
+Find-DowserFile, Find-DowserString and Start-DowserTransfer run on the shared runspace pool module, vendored in Modules/psrunspaces
+
+Invoke-DowserRunspacePool.ps1 and its test script are archived. Find-DowserFile, both phases of Find-DowserString that fan out work, and Start-DowserTransfer now run through Invoke-RunspacePool from DivergentCortex.Invoke-Runspaces, which Dowser vendors unmodified under Modules/psrunspaces, beside the vendored Witness. The vendored copy is module version 2026.12.20.2238, taken from the canonical ps/psrunspaces folder of the Divergent Cortex modules repository at commit 6bab684. To refresh it, re-copy that folder, never edit the copy, send fixes to the canonical module, and record the new version and commit in the README and ARCHITECTURE.
+
+- Dowser.psm1 imports Witness with -Global (the pool module needs Write-Log visible in the session), then the pool module, then calls the new Register-DowserPoolWorker before $script:SyncHash is created. Registration failure is logged at Error and returns a structured result; nothing throws.
+- Each scan became a pool worker called once per item: Private/Find-DowserFileWorker.ps1 (one target folder, exclude list and stop-on-first-match signal), Private/Find-DowserStringGatherWorker.ps1 and Private/Find-DowserStringSearchWorker.ps1 (one folder or one file, Aho-Corasick safety net kept, a read-error row when a file cannot be read). Invoke-DowserTransferWorker.ps1 now takes one transfer item and logs through $SyncHash.LogQueue; Invoke-DowserTransferPool.ps1 reports PoolStarted false when the pool throws or InvokeRunspacePool_Errors holds a pool-level failure.
+- ThreadCount now sets a chunk-count target for the shared pool instead of sizing a pool of its own. Work is split into that many static chunks, so the concurrency cap Start-DowserTransfer had (the lower of 8 or the processor count) still holds, but the transfer no longer pulls from a dynamic queue; the pool itself is capped at the processor count.
+- Tests/DowserPoolWorkers.Tests.ps1 covers worker registration and its failure result, the three scan workers, and the transfer pool failure path and a real copy through the pool. The destination-write race test in Tests/Start-DowserTransfer.Tests.ps1 now waits until its corrupting runspace is writing before the transfer starts, because the already-warm shared pool finishes a 2 MiB copy before a freshly created corrupter began, which let the race pass unverified roughly one run in several.
+- Dowser Pester before the switch: 300 of 300. After: 314 of 314 (14 new tests). Run on pwsh 7 on Linux only; Windows PowerShell 5.1 was not run for this change and is exercised by the CI legs.
+- docs/README.md, docs/ARCHITECTURE.md and docs/INDEX.md name the vendored module, its version and commit, the refresh method and the new Private files; the stale statement that Get-DowserMap and Get-DowserReport used Invoke-DowserRunspacePool is corrected.
+
 ## [2026.11.25.320] - CI can fail now and runs on Windows; helper checks move into Pester
 CI can fail now and runs on Windows; helper checks move into Pester
 

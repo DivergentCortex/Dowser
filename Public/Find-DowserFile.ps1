@@ -216,162 +216,25 @@ function Find-DowserFile {
                 # shared by every worker so one match can stop all the walks. a plain variable
                 # wouldn't work since each runspace only sees the value it was handed at
                 # dispatch. a synchronized hashtable is a live reference they can all read and
-                # write (same trick as $progressQueue in Invoke-DowserRunspacePool). only built
-                # for -StopOnFirstMatch so the common case pays nothing
+                # write. only built for -StopOnFirstMatch so the common case pays nothing
                 $stopSignal = if ($StopOnFirstMatch) { [hashtable]::Synchronized(@{ Stop = $false }) } else { $null }
 
-                $scriptBlock = {
-                    param($chunk, $patterns, $nameTest, $recurse, $min, $max, $after, $before, $excludePatterns, $rootPath, $stopOnFirst, $stopSignal)
-                    $res = @()
-
-                    function Test-DowserFileExcluded($item, $patternsToTest) {
-                        foreach ($ep in $patternsToTest) {
-                            if ($item.Name -like $ep -or $item.FullName -like $ep) {
-                                return $true
-                            }
-                        }
-                        return $false
-                    }
-
-                    function Test-DowserFileReparsePoint($item) {
-                        try {
-                            return ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
-                        }
-                        catch {
-                            return $false
-                        }
-                    }
-
-                    foreach ($targetPath in $chunk) {
-                        # check before each new target too, so a queued chunk that hasn't started
-                        # bails as soon as another worker has found a match
-                        if ($stopOnFirst -and $stopSignal.Stop) {
-                            break
-                        }
-
-                        # the search root ($p in the caller) is walked non-recursively: each of its
-                        # subdirectories already has its own target, so recursing here too would
-                        # scan every subtree twice
-                        $targetRecurse = $recurse -and ($targetPath -ne $rootPath)
-
-                        if (@($excludePatterns).Count -gt 0 -or $stopOnFirst) {
-                            # manual per-directory stack walk instead of Get-ChildItem -Recurse. it is
-                            # needed for -ExcludePattern (an excluded dir is never pushed, whereas
-                            # -Exclude only hides it from output and still recurses) and for
-                            # -StopOnFirstMatch (Get-ChildItem -Recurse buffers most of its listing
-                            # before the loop sees the first item, so breaking early saves almost
-                            # nothing). one directory per Get-ChildItem call keeps the gap between
-                            # stop-signal checks small
-                            #
-                            # reparse-point dirs are never pushed, matching Get-ChildItem -Recurse:
-                            # a symlink would return the same file under two paths, and a cycle
-                            # (A/link -> A) would grow the stack until the OS path limit
-                            $stack = New-Object 'System.Collections.Generic.Stack[string]'
-                            $stack.Push($targetPath)
-                            # labeled so one break leaves both the while and the foreach; a plain
-                            # break would only exit the foreach and the while would keep walking
-                            # whatever is left on the stack
-                            :walkLoop while ($stack.Count -gt 0) {
-                                if ($stopOnFirst -and $stopSignal.Stop) {
-                                    break walkLoop
-                                }
-                                $currentDir = $stack.Pop()
-                                $children = Get-ChildItem -LiteralPath $currentDir -Force -ErrorAction SilentlyContinue
-                                foreach ($child in $children) {
-                                    # per child too, so a match elsewhere is noticed inside a
-                                    # directory with thousands of entries
-                                    if ($stopOnFirst -and $stopSignal.Stop) {
-                                        break walkLoop
-                                    }
-                                    if ($child.PSIsContainer) {
-                                        if ($targetRecurse -and -not (Test-DowserFileReparsePoint $child) -and -not (Test-DowserFileExcluded $child $excludePatterns)) {
-                                            $stack.Push($child.FullName)
-                                        }
-                                        continue
-                                    }
-                                    if (Test-DowserFileExcluded $child $excludePatterns) {
-                                        continue
-                                    }
-                                    $ok = $false
-                                    foreach ($pat in $patterns) {
-                                        if ($child.Name -like $pat) {
-                                            $ok = $true
-                                            break
-                                        }
-                                    }
-                                    if ($ok -and $min -and $child.Length -lt $min) {
-                                        $ok = $false
-                                    }
-                                    if ($ok -and $max -and $child.Length -gt $max) {
-                                        $ok = $false
-                                    }
-                                    if ($ok -and $after -and $child.LastWriteTime -lt $after) {
-                                        $ok = $false
-                                    }
-                                    if ($ok -and $before -and $child.LastWriteTime -gt $before) {
-                                        $ok = $false
-                                    }
-                                    if ($ok) {
-                                        $res += $child.FullName
-                                        if ($stopOnFirst) {
-                                            $stopSignal.Stop = $true
-                                            break walkLoop
-                                        }
-                                    }
-                                }
-                            }
-                            continue
-                        }
-
-                        # fast path, only reached without -ExcludePattern or -StopOnFirstMatch,
-                        # so it never needs early termination
-                        $params = @{
-                            Path        = $targetPath
-                            File        = $true
-                            ErrorAction = 'SilentlyContinue'
-                            Force       = $true
-                        }
-                        if ($targetRecurse) {
-                            $params['Recurse'] = $true 
-                        }
-                        if (-not $nameTest -and $patterns[0] -ne "*") {
-                            $params['Filter'] = $patterns[0] 
-                        }
-
-                        Get-ChildItem @params | ForEach-Object {
-                            $ok = $true
-                            if ($nameTest) {
-                                $ok = $false
-                                foreach ($pat in $patterns) {
-                                    if ($_.Name -like $pat) {
-                                        $ok = $true
-                                        break 
-                                    }
-                                }
-                            }
-                            if ($ok -and $min -and $_.Length -lt $min) {
-                                $ok = $false 
-                            }
-                            if ($ok -and $max -and $_.Length -gt $max) {
-                                $ok = $false 
-                            }
-                            if ($ok -and $after -and $_.LastWriteTime -lt $after) {
-                                $ok = $false 
-                            }
-                            if ($ok -and $before -and $_.LastWriteTime -gt $before) {
-                                $ok = $false 
-                            }
-
-                            if ($ok) {
-                                $res += $_.FullName
-                            }
-                        }
-                    }
-                    return $res
+                # one worker call per scan target; the walk rules live in Find-DowserFileWorker
+                $workerArgument = @{
+                    Pattern        = $Pattern
+                    NameTest       = [bool]$nameTest
+                    Recurse        = [bool]$Recurse
+                    MinBytes       = $minBytes
+                    MaxBytes       = $maxBytes
+                    After          = $ModifiedAfter
+                    Before         = $ModifiedBefore
+                    ExcludePattern = @($ExcludePattern)
+                    RootPath       = $p
+                    StopOnFirst    = [bool]$StopOnFirstMatch
+                    StopSignal     = $stopSignal
                 }
+                $results = $scanTargets | Invoke-RunspacePool -WorkerName 'Find-DowserFileWorker' -Argument $workerArgument -ThreadCount $ThreadCount -ProgressActivity 'Scanning Files' -SyncHash $script:SyncHash
 
-                $results = Invoke-DowserRunspacePool -InputObject $scanTargets -ScriptBlock $scriptBlock -ArgumentList @($Pattern, $nameTest, $Recurse, $minBytes, $maxBytes, $ModifiedAfter, $ModifiedBefore, $ExcludePattern, $p, $StopOnFirstMatch, $stopSignal) -ThreadCount $ThreadCount -ProgressActivity "Scanning Files" -ProgressStatus "Scanning targets..."
-                
                 foreach ($r in $results) {
                     $filesFound.Add($r) 
                 }

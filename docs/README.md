@@ -16,6 +16,8 @@ Get-Command -Module Dowser
 
 Nothing else to install on Windows. Logging comes from [DivergentCortex.Witness](https://github.com/DivergentCortex/Witness), which ships inside the repo under `Modules/` and loads with Dowser. On Linux and macOS the archive functions want `7z` on PATH (install p7zip-full or whatever your distro calls it).
 
+Parallel scans run on the shared runspace pool from `DivergentCortex.Invoke-Runspaces`, vendored the same way under `Modules/psrunspaces`. The vendored copy is module version 2026.12.20.2238, taken unmodified from the canonical `ps/psrunspaces` folder of the Divergent Cortex modules repository at commit `6bab684`. To refresh it, re-copy that folder over `Modules/psrunspaces` and record the new version and commit here; never edit the copy, send fixes to the canonical module and re-copy.
+
 ## Quick start
 
 ```powershell
@@ -86,6 +88,7 @@ Dowser.psd1            Module manifest
 Dowser.psm1            Loader: dot-sources Private, Public, Aliases
 Public/                Exported functions, one per file
 Private/               Internal helpers, not exported
+Modules/               Vendored DivergentCortex.Witness and DivergentCortex.Invoke-Runspaces (psrunspaces)
 Aliases/Aliases.ps1    Enable-DowserAliases, the opt-in alias set
 Tests/                 Pester suites and the test runner
 docs/                  Architecture, index, changelog

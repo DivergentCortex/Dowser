@@ -99,6 +99,7 @@ Describe 'Start-DowserTransfer' {
         $destDir = Join-Path $raceRoot 'Dest'
         $destFile = Join-Path $destDir 'Source/race.bin'
 
+        $null = New-Item -ItemType Directory -Path (Split-Path $destFile -Parent) -Force
         $stopFlag = [ref]$false
         $corrupter = [powershell]::Create()
         $null = $corrupter.AddScript({
@@ -107,10 +108,16 @@ Describe 'Start-DowserTransfer' {
                 try {
                     [System.IO.File]::WriteAllBytes($TargetPath, $CorruptBytes)
                 } catch { }
-                Start-Sleep -Milliseconds 1
             }
         }).AddArgument($destFile).AddArgument($corruptBytes).AddArgument($stopFlag)
         $handle = $corrupter.BeginInvoke()
+
+        # the shared pool is already warm, so the transfer must not start before the corrupter is writing
+        $corrupterDeadline = [datetime]::UtcNow.AddSeconds(10)
+        while (-not (Test-Path -LiteralPath $destFile) -and [datetime]::UtcNow -lt $corrupterDeadline) {
+            Start-Sleep -Milliseconds 5
+        }
+        Test-Path -LiteralPath $destFile | Should -BeTrue
 
         try {
             $result = Start-DowserTransfer -Source $raceSourceDir -Destination $destDir -ThreadCount 1

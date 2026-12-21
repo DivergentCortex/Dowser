@@ -28,8 +28,10 @@
         exports the public command surface.
 #>
 
-# witness ships inside the repo so a plain clone loads with nothing else installed
-Import-Module (Join-Path (Join-Path $PSScriptRoot 'Modules') 'DivergentCortex.Witness')
+# witness and the pool module ship inside the repo so a plain clone loads with nothing else installed
+# global so the pool module's functions resolve the same Write-Log
+Import-Module (Join-Path (Join-Path $PSScriptRoot 'Modules') 'DivergentCortex.Witness') -Global
+Import-Module (Join-Path (Join-Path (Join-Path $PSScriptRoot 'Modules') 'psrunspaces') 'DivergentCortex.Invoke-Runspaces.psd1') -DisableNameChecking
 
 # 5.1 doesn't know what linux is, bless it, so we hand it $IsWindows/$IsLinux/$IsMacOS
 # on pwsh 6+ those are read-only automatics, hence the version gate and Set-Variable
@@ -71,6 +73,11 @@ foreach ($file in @($Private + $Public)) {
 $aliasPath = Join-Path (Join-Path $PSScriptRoot 'Aliases') 'Aliases.ps1'
 if (Test-Path $aliasPath) {
     . $aliasPath
+}
+
+$workerRegistration = Register-DowserPoolWorker
+if (-not $workerRegistration.Success) {
+    Write-Log "Pool worker registration failed ($($workerRegistration.Reason)); pooled searches and transfers report their failure instead of running" -Severity Error
 }
 
 # one shared state bag for every pooled worker, exported so you can poke at it after a run

@@ -20,6 +20,8 @@ The manifest (psd1) points to the root module (psm1). The loader dot-sources Pri
 
 Logging is `DivergentCortex.Witness`, imported first by Dowser.psm1 from `Modules/DivergentCortex.Witness`, a copy of the module committed with the repo so a clone needs nothing else installed. Only its runtime files are kept: the manifest, loader, Public, Private, config and LICENSE. The loader points Witness at `logs/dowser.module_YYYYMMDD.log` before any helper is dot-sourced, so every function calls `Write-Log` directly.
 
+Parallel work runs on `DivergentCortex.Invoke-Runspaces`, vendored unmodified in `Modules/psrunspaces` (module version 2026.12.20.2238, canonical source `ps/psrunspaces` of the Divergent Cortex modules repository at commit `6bab684`). Dowser.psm1 imports Witness with `-Global` first, because the pool module needs `Write-Log` visible in the session, then imports the pool module. To refresh the copy, re-copy the canonical folder and update the version and commit here and in the README; the copy is never edited in place. `Register-DowserPoolWorker` registers each worker function with the pool before `$script:SyncHash` is created, and the pool module's `InvokeRunspacePool_*` keys live in that same SyncHash.
+
 One function per file in Public. This keeps diffs clean, prevents agents from stomping each other's work, and makes `Get-ChildItem Public` read like a table of contents.
 
 ## Component layers
@@ -38,9 +40,12 @@ One function per file in Public. This keeps diffs clean, prevents agents from st
 | Invoke-DowserJsonKeyWorker.ps1 | Queue-consuming JSON scan worker                                                                          |
 | Invoke-DowserJsonRepairScan.ps1 | Bounded MTA runspace coordinator that dispatches Invoke-DowserJsonRepairWorker across a repair task queue |
 | Invoke-DowserJsonRepairWorker.ps1 | Queue-consuming repair worker: moves unrepairable sources to a triage folder, calls Write-DowserJsonRepair for the rest |
-| Invoke-DowserRunspacePool.ps1 | Generic RunspacePool executor used by Find-DowserFile, Find-DowserString, Get-DowserMap, Get-DowserReport |
-| Invoke-DowserTransferPool.ps1 | Builds the shared transfer runspace pool and dispatches Invoke-DowserTransferWorker across it              |
-| Invoke-DowserTransferWorker.ps1 | Runspace worker: hash-copy-hash-verify for one transfer item, logs through $Sync.LogQueue                 |
+| Register-DowserPoolWorker.ps1 | Registers the four pool worker functions below with the shared pool at module load; returns Success, Registered and Reason without throwing |
+| Find-DowserFileWorker.ps1     | Pool worker for Find-DowserFile: scans one target folder, honouring the exclude list and the stop-on-first-match signal |
+| Find-DowserStringGatherWorker.ps1 | Pool worker for Find-DowserString phase 2: lists the matching files directly inside one folder           |
+| Find-DowserStringSearchWorker.ps1 | Pool worker for Find-DowserString phase 3: searches one file for the patterns and returns one row per matching line, or a read-error row |
+| Invoke-DowserTransferPool.ps1 | Runs the transfer items through Invoke-RunspacePool with Invoke-DowserTransferWorker; reports PoolStarted false when the pool itself failed |
+| Invoke-DowserTransferWorker.ps1 | Pool worker: hash-copy-hash-verify for one transfer item, logs through $SyncHash.LogQueue                |
 | Measure-DowserFileSet.ps1     | Single-pass size/count/largest/newest/oldest/age-bucket math for a file set, used by Measure-DowserDirectory in place of three Sort-Object passes |
 | Read-DowserJsonKeyFile.ps1    | Token-streaming JSON and JSONL reader                                                                     |
 | Select-DowserUniquePath.ps1   | Deduplicates a path list in O(n), preserving first-seen order                                              |
@@ -91,12 +96,13 @@ All aliases live in `Aliases/Aliases.ps1`. No aliases are defined inside functio
 
 Several functions use RunspacePool-based parallelism for performance on large directory trees:
 
-- **Invoke-DowserRunspacePool** (Private) is the shared executor. It handles pool creation, job dispatch, progress reporting via Write-Progress, and result collection. Functions pass scriptblocks and argument lists; the helper manages the threading lifecycle.
-- **Find-DowserString** uses a three-phase model: (1) streaming directory enumeration via `[System.IO.Directory]::EnumerateDirectories`, (2) parallel file gathering, (3) parallel string searching with compiled Aho-Corasick matching for multi-pattern literal search.
-- **Get-DowserReport** uses a two-phase RunspacePool: gather files in parallel, then analyze metrics in parallel.
-- **Find-DowserFile** and **Get-DowserMap** use the RunspacePool for parallel directory scanning.
+- **Invoke-RunspacePool** (`DivergentCortex.Invoke-Runspaces`, vendored in `Modules/psrunspaces`) is the shared executor for Find-DowserFile, Find-DowserString and Start-DowserTransfer. It owns the one module-wide pool, chunking, progress with an ETA, ordered results, and the `InvokeRunspacePool_Errors` and `InvokeRunspacePool_WorkerStatus` entries in `$SyncHash`. Callers pipe the items in and name a registered worker; the worker runs once per item as `-Item <item> -SyncHash <sync>` plus the caller's `-Argument` hashtable, whose keys must match the worker's parameter names. Workers never call `Write-Log`; they enqueue records on `$SyncHash.LogQueue` and the main thread writes them.
+- `-ThreadCount` is a chunk-count target for the pool, not a pool size: the pool itself is capped at the processor count.
+- **Find-DowserString** uses a three-phase model: (1) streaming directory enumeration via `[System.IO.Directory]::EnumerateDirectories`, (2) parallel file gathering through `Find-DowserStringGatherWorker`, (3) parallel string searching through `Find-DowserStringSearchWorker` with compiled Aho-Corasick matching for multi-pattern literal search.
+- **Find-DowserFile** scans its target folders through `Find-DowserFileWorker`. **Start-DowserTransfer** copies and verifies through `Invoke-DowserTransferWorker`.
+- **Get-DowserReport** and **Invoke-DowserFastSearch** build their own RunspacePool; **Get-DowserMap** and the JSON scans use their own scan coordinators. None of these use the shared module.
 
-Worker runspaces do not have access to module-scope functions. Functions that need formatting inside runspace scriptblocks include local copies of the formatter (e.g., Get-DowserReport includes a local `FormatSizeLocal` function in its scriptblock).
+Worker runspaces do not have access to module-scope functions beyond the ones registered with the pool. Get-DowserReport includes a local `FormatSizeLocal` function in its scriptblock for that reason.
 
 ## Platform support model
 

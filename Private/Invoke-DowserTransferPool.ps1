@@ -1,17 +1,19 @@
+
 #Requires -Version 5.1
 
 function Invoke-DowserTransferPool {
     <#
     .SYNOPSIS
-        Builds the shared runspace pool and runs Invoke-DowserTransferWorker across it.
+        Runs Invoke-DowserTransferWorker over the transfer items on the shared runspace pool.
 
     .DESCRIPTION
-        Registers Invoke-DowserTransferWorker in an InitialSessionState, opens one shared
-        RunspacePool sized to the item count and -ThreadCount, and starts one worker per
-        pool slot. Workers loop over $Sync.Pending, so there is no runspace per file. The
-        main thread drains $Sync.LogQueue into Write-Log and reports Write-Progress from
-        a snapshot of $Sync.Results until every worker finishes, then ends and disposes
-        each PowerShell instance and the pool.
+        Hands the items to Invoke-RunspacePool from DivergentCortex.Invoke-Runspaces with
+        Invoke-DowserTransferWorker as the registered worker. The pool module relays the
+        worker log records to Write-Log, renders Write-Progress and records every failure in
+        the module SyncHash. The chunk count follows -ThreadCount, so no more than that many
+        files are copied at once even though the shared pool itself is wider. PoolStarted is
+        false only when the pool could not run at all, which is read from the pool errors
+        that carry no item (TaskId below zero).
 
     .PARAMETER TransferItem
         Objects with SourcePath and DestinationPath to copy and verify.
@@ -20,11 +22,11 @@ function Invoke-DowserTransferPool {
         Maximum concurrent workers.
 
     .PARAMETER TotalBytes
-        Total bytes across all items, used only for the Write-Progress byte total.
+        Total bytes across all items, reported in the start line.
 
     .OUTPUTS
         PSCustomObject with PoolStarted (bool, $false only when the runspace pool itself
-        failed to open, distinct from the pool opening and simply processing zero items)
+        failed to run, distinct from the pool running and simply processing zero items)
         and Results (System.Object[], one structured result per item, see
         Invoke-DowserTransferWorker).
     #>
@@ -39,109 +41,28 @@ function Invoke-DowserTransferPool {
     )
 
     $workerCount = [Math]::Min($TransferItem.Count, [Math]::Max(1, $ThreadCount))
-    $sync = [hashtable]::Synchronized(@{
-        Pending  = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
-        Results  = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
-        LogQueue = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
-    })
-    foreach ($queuedItem in $TransferItem) {
-        $sync.Pending.Enqueue($queuedItem)
-    }
+    Write-Log "Start-DowserTransfer starting $workerCount transfer worker(s) for $($TransferItem.Count) file(s), $TotalBytes bytes" -Severity Info
 
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $workerDefinition = (Get-Command -Name 'Invoke-DowserTransferWorker' -CommandType Function).ScriptBlock.ToString()
-    $workerEntry = [System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new('Invoke-DowserTransferWorker', $workerDefinition)
-    $iss.Commands.Add($workerEntry)
-
+    $results = @()
+    $poolRan = $true
     try {
-        $pool = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspacePool(1, $workerCount, $iss, $Host)
-        $pool.ApartmentState = 'MTA'
-        $pool.Open()
+        $results = @($TransferItem | Invoke-RunspacePool -WorkerName 'Invoke-DowserTransferWorker' -ThreadCount $workerCount -ProgressActivity 'Start-DowserTransfer' -SyncHash $script:SyncHash)
     }
     catch {
-        Write-Log "Invoke-DowserTransferPool could not open its worker pool: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Error
-        return [pscustomobject]@{
-            PoolStarted = $false
-            Results     = @()
-        }
+        $poolRan = $false
+        Write-Log "Invoke-DowserTransferPool could not run the shared pool: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Error
     }
 
-    Write-Log "Start-DowserTransfer starting $workerCount transfer worker(s) for $($TransferItem.Count) file(s)" -Severity Info
-    $activeJobs = [System.Collections.Generic.List[object]]::new()
-
-    try {
-        for ($workerIndex = 0; $workerIndex -lt $workerCount; $workerIndex++) {
-            $powerShell = $null
-            try {
-                $powerShell = [PowerShell]::Create()
-                $powerShell.RunspacePool = $pool
-                $powerShell.AddScript({
-                    param($Sync)
-                    Invoke-DowserTransferWorker -Sync $Sync
-                }).AddArgument($sync) | Out-Null
-                $handle = $powerShell.BeginInvoke()
-                $activeJobs.Add([pscustomobject]@{ PowerShell = $powerShell; Handle = $handle })
-            }
-            catch {
-                Write-Log "Invoke-DowserTransferPool could not start a transfer worker: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
-                if ($null -ne $powerShell) {
-                    $powerShell.Dispose()
-                }
-            }
+    if ($poolRan) {
+        $poolErrors = @($script:SyncHash['InvokeRunspacePool_Errors'] | Where-Object { $_.TaskId -lt 0 })
+        if ($poolErrors.Count -gt 0) {
+            $poolRan = $false
+            Write-Log "Invoke-DowserTransferPool: the shared pool did not run ($($poolErrors[0].Operation): $($poolErrors[0].Message))" -Severity Error
         }
-
-        while ($activeJobs.Count -gt 0) {
-            foreach ($job in @($activeJobs | Where-Object { $_.Handle.IsCompleted })) {
-                try {
-                    $job.PowerShell.EndInvoke($job.Handle) | Out-Null
-                }
-                catch {
-                    Write-Log "Invoke-DowserTransferPool transfer worker failed: $($_.Exception.GetType().Name) at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -Severity Warning
-                }
-                finally {
-                    $job.PowerShell.Dispose()
-                    $activeJobs.Remove($job) | Out-Null
-                }
-            }
-
-            $logEntry = $null
-            while ($sync.LogQueue.TryDequeue([ref]$logEntry)) {
-                Write-Log $logEntry.Message -Severity $logEntry.Severity
-            }
-
-            $doneResults = $sync.Results.ToArray()
-            $doneCount = $doneResults.Count
-            $doneBytes = ($doneResults | Measure-Object -Property BytesCopied -Sum).Sum
-            if ($null -eq $doneBytes) {
-                $doneBytes = 0
-            }
-            $failCount = @($doneResults | Where-Object { -not $_.Success }).Count
-            $percent = if ($TransferItem.Count -gt 0) {
-                [Math]::Min(100, [int](($doneCount / $TransferItem.Count) * 100))
-            }
-            else {
-                100
-            }
-            Write-Progress -Activity 'Start-DowserTransfer' -Status "$doneCount / $($TransferItem.Count) files, $doneBytes / $TotalBytes bytes, $failCount failure(s)" -PercentComplete $percent
-
-            if ($activeJobs.Count -gt 0) {
-                Start-Sleep -Milliseconds 100
-            }
-        }
-    }
-    finally {
-        $pool.Close()
-        $pool.Dispose()
-        Write-Progress -Activity 'Start-DowserTransfer' -Completed
-    }
-
-    $logEntry = $null
-    while ($sync.LogQueue.TryDequeue([ref]$logEntry)) {
-        Write-Log $logEntry.Message -Severity $logEntry.Severity
     }
 
     return [pscustomobject]@{
-        PoolStarted = $true
-        Results     = $sync.Results.ToArray()
+        PoolStarted = $poolRan
+        Results     = @($results)
     }
 }
