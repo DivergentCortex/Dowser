@@ -822,7 +822,7 @@ Describe 'Get-DowserMap -IncludeFolders scoping, -MaxDepth, and parameter bindin
     Context 'Repeated default-excluded folder names' {
         BeforeAll {
             $script:logsRoot = Join-Path $TestDrive 'RepeatedLogs'
-            foreach ($relative in @('logs', 'hooks/axon/logs', 'hooks/global/logs', 'unrelated')) {
+            foreach ($relative in @('logs', 'hooks/awlwrite/logs', 'hooks/global/logs', 'unrelated')) {
                 $null = New-Item -ItemType Directory -Path (Join-Path $script:logsRoot $relative) -Force
             }
         }
@@ -839,9 +839,9 @@ Describe 'Get-DowserMap -IncludeFolders scoping, -MaxDepth, and parameter bindin
         }
 
         It 'Keeps explicit path exclusions effective during discovery' {
-            $out = Get-DowserMap $script:logsRoot -IncludeFolders logs -Ascii -ExcludePathPatterns 'hooks/axon/logs'
+            $out = Get-DowserMap $script:logsRoot -IncludeFolders logs -Ascii -ExcludePathPatterns 'hooks/awlwrite/logs'
             @($out | Where-Object { $_ -match ' logs[\\/]$' }).Count | Should -Be 2
-            $out | Where-Object { $_ -match ' axon[\\/]$' } | Should -BeNullOrEmpty
+            $out | Where-Object { $_ -match ' awlwrite[\\/]$' } | Should -BeNullOrEmpty
         }
 
         It 'Keeps MaxDepth relative to the scan root' {
