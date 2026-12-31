@@ -81,9 +81,9 @@ Describe 'Start-DowserTransfer' {
     }
 
     It 'treats an induced destination-write race as a hard failure that is never marked verified' {
-        # no mocking: a background runspace keeps overwriting the destination for the whole
-        # transfer, racing the copy and verify steps. you get either a real hash mismatch or
-        # a copy denied mid-write, and neither may ever be marked verified
+        # no mocking: a background runspace holds the destination open and keeps overwriting it
+        # for the whole transfer. windows denies the copy, linux copies and gets a hash
+        # mismatch, and neither may ever be marked verified
         $raceRoot = Join-Path $script:tempRoot 'Race'
         $raceSourceDir = Join-Path $raceRoot 'Source'
         $null = New-Item -ItemType Directory -Path $raceSourceDir -Force
@@ -104,10 +104,16 @@ Describe 'Start-DowserTransfer' {
         $corrupter = [powershell]::Create()
         $null = $corrupter.AddScript({
             param($TargetPath, $CorruptBytes, $StopFlag)
-            while (-not $StopFlag.Value) {
-                try {
-                    [System.IO.File]::WriteAllBytes($TargetPath, $CorruptBytes)
-                } catch { }
+            $target = [System.IO.File]::Open($TargetPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                while (-not $StopFlag.Value) {
+                    $target.Position = 0
+                    $target.Write($CorruptBytes, 0, $CorruptBytes.Length)
+                    $target.Flush()
+                }
+            }
+            finally {
+                $target.Dispose()
             }
         }).AddArgument($destFile).AddArgument($corruptBytes).AddArgument($stopFlag)
         $handle = $corrupter.BeginInvoke()
@@ -148,9 +154,19 @@ Describe 'Start-DowserTransfer' {
         $spaceSourceDir = Join-Path $spaceRoot 'Source'
         $null = New-Item -ItemType Directory -Path $spaceSourceDir -Force
         $hugeFile = Join-Path $spaceSourceDir 'huge.bin'
-        $stream = [System.IO.File]::Open($hugeFile, [System.IO.FileMode]::Create)
-        $stream.SetLength(10TB)
-        $stream.Close()
+        [System.IO.File]::Create($hugeFile).Dispose()
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+            # ntfs reserves the full length unless the file is marked sparse first
+            $null = & fsutil.exe sparse setflag $hugeFile
+            $LASTEXITCODE | Should -Be 0
+        }
+        $stream = [System.IO.File]::Open($hugeFile, [System.IO.FileMode]::Open)
+        try {
+            $stream.SetLength(10TB)
+        }
+        finally {
+            $stream.Dispose()
+        }
 
         $destDir = Join-Path $spaceRoot 'Dest'
         $result = Start-DowserTransfer -Source $spaceSourceDir -Destination $destDir

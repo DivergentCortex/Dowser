@@ -31,11 +31,11 @@ Describe 'Dowser Cross-Platform Support' {
     Context 'Platform Detection' {
         It 'Platform variable IsWindows is accessible to module functions' {
             # if platform detection failed, windows-only guards would misfire
-            if ($IsWindows) {
+            # read inside the module: 5.1 has no automatic $IsWindows, the loader sets it there
+            $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+            InModuleScope Dowser -Parameters @{ OnWindows = $onWindows } {
                 $IsWindows | Should -BeOfType [bool]
-            }
-            else {
-                $IsWindows | Should -Be $false
+                $IsWindows | Should -Be $OnWindows
             }
         }
     }

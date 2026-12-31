@@ -2,6 +2,14 @@
 
 All notable changes to Dowser land here. Format loosely follows Keep a Changelog. Dates ISO-8601.
 
+## [2026.12.30.322] - Tests that only held on Linux now hold on Windows
+Tests that only held on Linux now hold on Windows
+- Tests/Start-DowserTransfer.Tests.ps1: the 10 TB file is marked sparse on Windows, where NTFS otherwise reserves the full length. The destination race holds the file open and keeps writing, so the copy can no longer slip between two writes.
+- Tests/Get-DowserMap.Tests.ps1: dot-named fixture items get the Hidden attribute on Windows, and the -LinuxPaths root line is compared with the converted /mnt path.
+- Tests/Test-DowserCrossPlatform.Tests.ps1: $IsWindows is read inside the module and compared with the real platform, because Windows PowerShell 5.1 has no automatic variable.
+- Tests/Find-DowserFile.Tests.ps1: the early-stop timing compares two trees of the same shape and takes the best of five runs. It used to compare a pooled run with a serial one.
+- pwsh 7: 314 of 314 on Linux, and the Windows leg passes on GitHub. Windows PowerShell 5.1 still fails 18 JSON tests because a clean machine has no Newtonsoft.Json.
+
 ## [2026.12.21.321] - Find-DowserFile, Find-DowserString and Start-DowserTransfer run on the shared runspace pool module, vendored in Modules/psrunspaces
 Find-DowserFile, Find-DowserString and Start-DowserTransfer run on the shared runspace pool module, vendored in Modules/psrunspaces
 

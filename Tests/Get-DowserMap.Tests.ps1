@@ -602,8 +602,17 @@ Describe 'Get-DowserMap archive-mode summary, output-file, and markdown-file sup
                 $null = Get-DowserMap -Path $zipPath -LinuxPaths -MarkdownFile $mdArc
                 $arcRootLine = Get-Content -LiteralPath $mdArc | Where-Object { $_ -match '\*\*Root:\*\*' }
 
-                $fsRootLine | Should -Match ([regex]::Escape($work))
-                $arcRootLine | Should -Match ([regex]::Escape($zipPath))
+                # a drive-letter path comes back as /mnt/<drive>/..., a unix path comes back unchanged
+                $expectedRoots = foreach ($p in @($work, $zipPath)) {
+                    if ($p -match '^(?<drive>[a-zA-Z]):\\(?<rest>.*)$') {
+                        '/mnt/{0}/{1}' -f $Matches.drive.ToLowerInvariant(), ($Matches.rest -replace '\\', '/')
+                    }
+                    else {
+                        $p
+                    }
+                }
+                $fsRootLine | Should -Be ('**Root:** `{0}`' -f $expectedRoots[0])
+                $arcRootLine | Should -Be ('**Root:** `{0}`' -f $expectedRoots[1])
             }
             finally {
                 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -927,6 +936,13 @@ Describe 'Get-DowserMap file filter with dotfiles and links' {
         [System.IO.File]::WriteAllText((Join-Path $script:dotRoot 'b/readme.md'), 'x')
         [System.IO.File]::WriteAllText((Join-Path $script:dotRoot '.secret/.mcp.json'), '{}')
         [System.IO.File]::WriteAllText((Join-Path $script:dotTarget '.mcp.json'), '{}')
+        if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+            # a leading dot hides nothing on windows, the attribute does
+            foreach ($rel in @('a/inner/.mcp.json', 'a/.other', '.secret/.mcp.json', '.secret')) {
+                $dotItem = Get-Item -LiteralPath (Join-Path $script:dotRoot $rel) -Force
+                $dotItem.Attributes = $dotItem.Attributes -bor [System.IO.FileAttributes]::Hidden
+            }
+        }
         $script:dotCanLink = $false
         try {
             $null = New-Item -ItemType SymbolicLink -Path (Join-Path $script:dotRoot 'b/linked') -Target $script:dotTarget -ErrorAction Stop

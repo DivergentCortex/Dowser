@@ -301,30 +301,38 @@ Describe 'Find-DowserFile -ExcludePattern' {
                     [System.IO.File]::Create((Join-Path $sub "f$f.dat")).Dispose()
                 }
             }
-            $script:smallDir = Join-Path $script:perfRoot 'small'
-            [System.IO.Directory]::CreateDirectory($script:smallDir) | Out-Null
-            [System.IO.File]::Create((Join-Path $script:smallDir 'match.vbs')).Dispose()
+            $script:perfBaseRoot = "$($script:perfRoot)_base"
+            [System.IO.Directory]::CreateDirectory((Join-Path $script:perfBaseRoot 'big')) | Out-Null
+            foreach ($root in @($script:perfRoot, $script:perfBaseRoot)) {
+                $smallDir = Join-Path $root 'small'
+                [System.IO.Directory]::CreateDirectory($smallDir) | Out-Null
+                [System.IO.File]::Create((Join-Path $smallDir 'match.vbs')).Dispose()
+            }
         }
 
         AfterAll {
-            if ($script:perfRoot -and (Test-Path -LiteralPath $script:perfRoot)) {
-                Remove-Item -LiteralPath $script:perfRoot -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($root in @($script:perfRoot, $script:perfBaseRoot)) {
+                if ($root -and (Test-Path -LiteralPath $root)) {
+                    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
         }
 
         It 'Default runspace path: a match in a small directory is not delayed by a large non-matching sibling' {
-            $swSmallOnly = [Diagnostics.Stopwatch]::StartNew()
-            $null = Find-DowserFile -Path $script:smallDir -Pattern .vbs -StopOnFirstMatch 6>$null
-            $swSmallOnly.Stop()
-
-            $swWithSibling = [Diagnostics.Stopwatch]::StartNew()
-            $result = Find-DowserFile -Path $script:perfRoot -Pattern .vbs -StopOnFirstMatch 6>$null
-            $swWithSibling.Stop()
-
-            $result.FullName | Should -Match 'match\.vbs$'
-            # generous multiple instead of a tight percentage so machine load doesn't flake it;
-            # without early termination this lands around 1.9x, with it about 1.1x
-            $ratio = $swWithSibling.Elapsed.TotalMilliseconds / [Math]::Max(1, $swSmallOnly.Elapsed.TotalMilliseconds)
+            # the baseline tree has the same two folders with an empty sibling, so both runs go
+            # through the pool; the best of five runs drops warm-up and machine load
+            $bestMs = @{}
+            foreach ($root in @($script:perfBaseRoot, $script:perfRoot)) {
+                $bestMs[$root] = [double]::MaxValue
+                for ($run = 0; $run -lt 5; $run++) {
+                    $sw = [Diagnostics.Stopwatch]::StartNew()
+                    $result = Find-DowserFile -Path $root -Pattern .vbs -StopOnFirstMatch 6>$null
+                    $sw.Stop()
+                    $result.FullName | Should -Match 'match\.vbs$'
+                    $bestMs[$root] = [Math]::Min($bestMs[$root], $sw.Elapsed.TotalMilliseconds)
+                }
+            }
+            $ratio = $bestMs[$script:perfRoot] / [Math]::Max(1, $bestMs[$script:perfBaseRoot])
             $ratio | Should -BeLessThan 3.0
         }
     }
