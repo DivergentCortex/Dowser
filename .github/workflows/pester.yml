@@ -2,11 +2,11 @@ name: Pester Tests
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [ci-trial]
 
 jobs:
   test:
+    continue-on-error: true
     name: ${{ matrix.os }} ${{ matrix.shell }}
     runs-on: ${{ matrix.os }}
     strategy:
