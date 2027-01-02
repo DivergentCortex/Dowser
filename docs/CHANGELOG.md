@@ -2,6 +2,20 @@
 
 All notable changes to Dowser land here. Format loosely follows Keep a Changelog. Dates ISO-8601.
 
+## [2027.01.01.323] - Reconcile the Dowser documentation with the code and set ModuleVersion to the release slot
+Reconcile the Dowser documentation with the code and set ModuleVersion to the release slot
+
+Documentation reconciliation after the shared runspace pool switch:
+- docs/INDEX.md: corrected the Find-DowserString inputs and shared-pool phases (Patterns, Extensions, MaxThreads, MaxFileSizeMB, UseRegex, ExcludeFolders, ExcludeExtensions, ContextLines, SearchMode, OutputMode, IncludeLineContent), the Find-DowserFile and Start-DowserTransfer ThreadCount descriptions (chunk-count target on the shared pool), the Get-DowserMap archive-mode parameter set and -Search, the Test-DowserJson classifications and Repair-DowserJson results, the missing Enable-DowserAliases entry, the JSON command aliases and PowerShell 5.1 Newtonsoft.Json requirement, missing Inputs and Outputs for ConvertTo-DowserExe, ConvertTo-DowserIco, Get-DowserTemplate, Find-DowserModified, Find-DowserOrphan, Find-DowserDependency, Find-DowserScript and Find-DowserRecentLog, and the source file names that did not exist. The Private helper roster moved into the index.
+- docs/ARCHITECTURE.md: corrected the Private and Public counts and the 36-name FunctionsToExport list (34 Public files), replaced the drifted Private helper table with a pointer to the INDEX roster, removed the stale Write-Information, FormatSizeLocal and design-spec path claims, and converted Further reading separators to colons.
+- docs/README.md: corrected the list of commands that write or delete files, the Test-DowserJson and Repair-DowserJson descriptions, and the Get-DowserMap -Show annotation wording.
+- Dowser.psd1: ModuleVersion now equals this changelog slot.
+
+Files changed:
+- docs/INDEX.md: lines 3, 13, 32, 34-37, 69, 75-77, 83-85, 93, 99-101, 107, 110, 116-119, 125-127, 133-135, 141-143, 149-151, 157-159, 164-166, 168, 177, 182, 186, 192, 195, 201, 205, 210, 225, 234, 239-240, 243, 249, 252, 257-262, 266-268, 270-271, 276, 278, 280-281, 286, 289, 292-293, 296, 306, 315, 322, 324, 332, 334, 341, 343, 352, 360, 362, 368, 370, 372, 378, 380, 382, 384-421
+- docs/ARCHITECTURE.md: lines 14-15, 19, 31, 33, 70, 93, 101, 109-112
+- docs/README.md: lines 5, 59, 68
+
 ## [2026.12.30.322] - Tests that only held on Linux now hold on Windows
 Tests that only held on Linux now hold on Windows
 - Tests/Start-DowserTransfer.Tests.ps1: the 10 TB file is marked sparse on Windows, where NTFS otherwise reserves the full length. The destination race holds the file open and keeps writing, so the copy can no longer slip between two writes.
